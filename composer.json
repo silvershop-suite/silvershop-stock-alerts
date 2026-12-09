@@ -24,7 +24,7 @@
     "require": {
         "php": "^8.3",
         "silverstripe/framework": "^6.0",
-        "silvershop/core": "^6",
+        "silvershop/core": "^6.2",
         "symbiote/silverstripe-queuedjobs": "^6.0"
     },
     "require-dev": {

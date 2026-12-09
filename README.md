@@ -26,7 +26,7 @@ Back-in-stock is v1. Price-drop alerts are planned for v2 (the model already car
 
 - PHP ^8.3
 - silverstripe/framework ^6.0
-- silvershop/core ^6
+- silvershop/core ^6.2
 - symbiote/silverstripe-queuedjobs ^6.0
 
 Back-in-stock alerts need **silvershop/stock** (suggested): the trigger watches its stock rows, so the feature stays
