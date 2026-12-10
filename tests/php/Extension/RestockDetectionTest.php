@@ -8,13 +8,13 @@ use SilverShop\Page\Product;
 use SilverShop\StockAlerts\Job\NotifyBackInStockJob;
 use SilverShop\StockAlerts\Model\StockAlert;
 use SilverShop\StockAlerts\Service\StockAlertService;
+use SilverStripe\Core\Config\Config;
 use SilverStripe\Dev\SapphireTest;
 use Symbiote\QueuedJobs\DataObjects\QueuedJobDescriptor;
 
 /**
- * The restock trigger needs silvershop/stock (only a `suggest`), so this is skipped in the standalone clean-room
- * and runs where the stock module is present (the full shop). The end-to-end restock→notify flow is also verified
- * live on the dev site.
+ * The restock trigger needs silvershop/stock (only a `suggest`), so this is skipped without it. From the restock to the
+ * email: {@see \SilverShop\StockAlerts\Tests\Service\SendingTest}.
  */
 class RestockDetectionTest extends SapphireTest
 {
@@ -35,6 +35,7 @@ class RestockDetectionTest extends SapphireTest
 
         $product = Product::create();
         $product->Title = 'Restock me';
+        $product->BasePrice = 10;
         $product->write();
 
         $warehouse = $warehouseClass::create();
@@ -64,13 +65,14 @@ class RestockDetectionTest extends SapphireTest
         $this->assertSame($before + 1, $after, 'A restock enqueues a NotifyBackInStockJob.');
     }
 
-    public function testOutOfStockAgainRearmsNotifiedAlert(): void
+    public function testOutOfStockAgainOnlyRearmsWhenTheShopWantsThat(): void
     {
         $warehouseClass = 'SilverShop\\Stock\\Model\\ProductWarehouse';
         $stockClass = 'SilverShop\\Stock\\Model\\ProductWarehouseStock';
 
         $product = Product::create();
         $product->Title = 'Cycle me';
+        $product->BasePrice = 10;
         $product->write();
 
         $warehouse = $warehouseClass::create();
@@ -91,7 +93,15 @@ class RestockDetectionTest extends SapphireTest
         $alert->markNotified();
         $alert->write();
 
-        // Goes out of stock again (5 → 0): the fired alert is re-armed for the next restock.
+        // Goes out of stock again (5 → 0): one sign-up is one email.
+        $stock->Quantity = '0';
+        $stock->write();
+        $this->assertSame(StockAlert::STATUS_NOTIFIED, StockAlert::get()->byID($alert->ID)->Status);
+
+        // With auto_rearm the fired alert is re-armed for the next restock.
+        Config::modify()->set(StockAlertService::class, 'auto_rearm', true);
+        $stock->Quantity = '5';
+        $stock->write();
         $stock->Quantity = '0';
         $stock->write();
 

@@ -25,8 +25,9 @@ use SilverStripe\Security\SecurityToken;
  * and unsubscribe landings. Routed at `stock-alert` (see _config/routes.yml), mirroring silvershop-suite/newsletter's
  * NewsletterController and silvershop-suite/reviews' ReviewInvitationController.
  *
- * subscribe() answers JSON to the theme's notify.js (progressive enhancement) and, for a no-JS POST, stashes a
- * one-shot success flash and redirects back to the product (the buy box then renders the "check your email" state).
+ * subscribe() answers JSON to the theme's notify.js (progressive enhancement). For a no-JS POST it stashes a one-shot
+ * success flash and redirects back to the product (the buy box then renders the "check your email" state), or shows what
+ * went wrong on a page of its own, because a product page has no place for that.
  */
 class StockAlertController extends Controller
 {
@@ -36,12 +37,14 @@ class StockAlertController extends Controller
         'subscribe',
         'confirm',
         'unsubscribe',
+        'resubscribe',
         'index',
     ];
 
     private static array $url_handlers = [
         'confirm/$Token!' => 'confirm',
         'unsubscribe/$Token!' => 'unsubscribe',
+        'resubscribe/$Token!' => 'resubscribe',
         'subscribe' => 'subscribe',
         '' => 'index',
     ];
@@ -129,17 +132,52 @@ class StockAlertController extends Controller
             ), null, $type);
         }
 
+        if ($alert->isConfirmationFailed()) {
+            return $this->respond($request, false, 'error', _t(
+                self::class . '.ConfirmationNotSent',
+                'We couldn\'t send the confirmation email. Please try again later.'
+            ), null, $type);
+        }
+
         $pending = $alert->Status === StockAlert::STATUS_PENDING;
         $message = $pending ? $this->pendingMessage($type) : $this->confirmedMessage($type);
 
         return $this->respond($request, true, $pending ? 'pending' : 'confirmed', $message, $alert, $type);
     }
 
+    /**
+     * The link in the confirmation email. It can be opened long after the sign-up, or again, so it says how things are
+     * now, with a button to sign up again when no email will come.
+     */
     public function confirm(HTTPRequest $request): HTTPResponse
     {
         $alert = StockAlertService::create()->confirmByToken((string) $request->param('Token'));
+        if (!$alert) {
+            return $this->renderState('invalid');
+        }
+        $state = $this->stateOf($alert);
+        if (in_array($state, ['confirmed', 'gone'], true)) {
+            return $this->renderState($state, $alert);
+        }
+        $canBeOrdered = $this->canBeOrdered($alert);
 
-        return $this->renderState($alert ? 'confirmed' : 'invalid', $alert);
+        return $this->renderState($state, $alert, [
+            'IsAvailable' => $canBeOrdered,
+            'SignUpAgainLink' => !$canBeOrdered && $alert->getProduct()
+                ? $this->Link('resubscribe/' . $alert->Token)
+                : '',
+        ]);
+    }
+
+    /**
+     * The button on that page. Only a POST: programs that check the links in an email don't sign anybody up.
+     */
+    public function resubscribe(HTTPRequest $request): HTTPResponse
+    {
+        $token = (string) $request->param('Token');
+        $alert = $request->isPOST() ? StockAlertService::create()->resubscribeByToken($token) : null;
+
+        return $this->redirect($this->Link('confirm/' . rawurlencode($alert ? (string) $alert->Token : $token)));
     }
 
     public function unsubscribe(HTTPRequest $request): HTTPResponse
@@ -147,6 +185,38 @@ class StockAlertController extends Controller
         $alert = StockAlertService::create()->unsubscribeByToken((string) $request->param('Token'));
 
         return $this->renderState($alert ? 'unsubscribed' : 'invalid', $alert);
+    }
+
+    /**
+     * What the confirm link has to say about an alert.
+     */
+    protected function stateOf(StockAlert $alert): string
+    {
+        if ($alert->Status === StockAlert::STATUS_VERIFIED) {
+            return $alert->getProduct() ? 'confirmed' : 'gone';
+        }
+        // Signed up again since.
+        if ($alert->getProduct() && StockAlertService::create()->isWaitingElsewhere($alert)) {
+            return 'confirmed';
+        }
+
+        return match ($alert->Status) {
+            StockAlert::STATUS_NOTIFIED => 'notified',
+            StockAlert::STATUS_EXPIRED => 'expired',
+            StockAlert::STATUS_UNSUBSCRIBED => 'unsubscribed',
+            StockAlert::STATUS_FAILED => 'failed',
+            default => 'invalid',
+        };
+    }
+
+    /**
+     * Whether there is nothing to wait for: it can be ordered now. A price can always drop (further).
+     */
+    protected function canBeOrdered(StockAlert $alert): bool
+    {
+        $buyable = $alert->getBuyable();
+
+        return !$alert->isPriceDrop() && $buyable && $buyable->hasMethod('canPurchase') && $buyable->canPurchase();
     }
 
     /**
@@ -189,7 +259,8 @@ class StockAlertController extends Controller
     }
 
     /**
-     * Answer a subscribe request: JSON for the enhanced (JS) path, a redirect-back with a one-shot flash for no-JS.
+     * Answer a subscribe request: JSON for the enhanced (JS) path, a redirect-back with a one-shot flash for no-JS. A
+     * refusal without JS gets a page with the message and the way back.
      */
     protected function respond(
         HTTPRequest $request,
@@ -215,22 +286,36 @@ class StockAlertController extends Controller
             return $response;
         }
 
-        // No-JS: stash a one-shot success flash keyed to the product and redirect back to the PDP.
-        if ($ok) {
-            $productId = (int) $request->postVar('ProductID');
-            if ($alert) {
-                $product = $alert->getProduct();
-                if ($product) {
-                    $productId = (int) $product->ID;
-                }
-            }
-            $request->getSession()->set('StockAlertFlash', [
-                'ProductID' => $productId,
-                'Email' => $email,
-                'Pending' => $state === 'pending',
-                'Type' => $type,
-            ]);
+        if (!$ok) {
+            $buyable = $this->resolveBuyable($request);
+
+            return $this->renderState('error', null, [
+                'Message' => $message,
+                'IsPriceDrop' => $type === StockAlert::TYPE_PRICE_DROP,
+                'ProductLink' => $buyable instanceof Product || $buyable instanceof Variation
+                    ? (string) $buyable->Link()
+                    : '',
+            ])->setStatusCode(match ($state) {
+                'throttled' => 429,
+                'error' => 503,
+                default => 400,
+            });
         }
+
+        // No-JS: stash a one-shot success flash keyed to the product and redirect back to the PDP.
+        $productId = (int) $request->postVar('ProductID');
+        if ($alert) {
+            $product = $alert->getProduct();
+            if ($product) {
+                $productId = (int) $product->ID;
+            }
+        }
+        $request->getSession()->set('StockAlertFlash', [
+            'ProductID' => $productId,
+            'Email' => $email,
+            'Pending' => $state === 'pending',
+            'Type' => $type,
+        ]);
 
         return $this->redirectBackToProduct($request, $type);
     }
@@ -355,21 +440,43 @@ class StockAlertController extends Controller
         return false;
     }
 
-    protected function renderState(string $state, ?StockAlert $alert = null): HTTPResponse
+    /**
+     * @param array<string, mixed> $data
+     */
+    protected function renderState(string $state, ?StockAlert $alert = null, array $data = []): HTTPResponse
     {
-        $html = $this->customise([
+        $html = $this->customise($data + [
             'Title' => _t(self::class . '.Title', 'Stock alerts'),
             'ShopName' => StockAlertService::create()->senderName(),
             'State' => $state,
             'IsConfirmed' => $state === 'confirmed',
             'IsUnsubscribed' => $state === 'unsubscribed',
             'IsInvalid' => $state === 'invalid',
+            'IsNotified' => $state === 'notified',
+            'IsExpired' => $state === 'expired',
+            'IsFailed' => $state === 'failed',
+            'IsGone' => $state === 'gone',
+            'IsError' => $state === 'error',
+            'IsAvailable' => false,
+            'SignUpAgainLink' => '',
             'IsPriceDrop' => $alert instanceof StockAlert && $alert->isPriceDrop(),
             'Alert' => $alert,
-            'ProductTitle' => $alert ? $alert->getBuyableTitle() : '',
-            'ProductLink' => $alert ? $alert->BuyableLink() : '',
+            'ProductTitle' => $this->titleOf($alert),
+            'ProductLink' => $alert && $alert->getProduct() ? $alert->BuyableLink() : '',
         ])->renderWith('SilverShop\\StockAlerts\\StockAlertPage');
 
         return HTTPResponse::create((string) $html);
+    }
+
+    /**
+     * Its name, also when it no longer has one.
+     */
+    protected function titleOf(?StockAlert $alert): string
+    {
+        if (!$alert) {
+            return '';
+        }
+
+        return $alert->getBuyableTitle() ?: _t(self::class . '.ThisProduct', 'this product');
     }
 }

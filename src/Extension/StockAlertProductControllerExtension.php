@@ -158,10 +158,8 @@ class StockAlertProductControllerExtension extends Extension
                 'Status' => [StockAlert::STATUS_PENDING, StockAlert::STATUS_VERIFIED],
                 'BuyableClass' => $product->ClassName,
                 'BuyableID' => (int) $product->ID,
-            ])
-            ->filterAny([
+                // Not by email address, see StockAlertAccountExtension::MemberStockAlerts().
                 'MemberID' => (int) $member->ID,
-                'Email' => trim(mb_strtolower((string) $member->Email)),
             ])
             ->sort('Created', 'DESC')
             ->first();
@@ -190,15 +188,11 @@ class StockAlertProductControllerExtension extends Extension
             }
         }
 
-        $alerts = StockAlert::get()
-            ->filter([
-                'Type' => StockAlert::TYPE_PRICE_DROP,
-                'Status' => [StockAlert::STATUS_PENDING, StockAlert::STATUS_VERIFIED],
-            ])
-            ->filterAny([
-                'MemberID' => (int) $member->ID,
-                'Email' => trim(mb_strtolower((string) $member->Email)),
-            ]);
+        $alerts = StockAlert::get()->filter([
+            'Type' => StockAlert::TYPE_PRICE_DROP,
+            'Status' => [StockAlert::STATUS_PENDING, StockAlert::STATUS_VERIFIED],
+            'MemberID' => (int) $member->ID,
+        ]);
 
         $ids = [];
         foreach ($alerts as $alert) {

@@ -6,4 +6,4 @@ $ShopName
 
 <%t SilverShop\StockAlerts.ConfirmButton "Confirm my alert" %>: $ConfirmLink
 
-<%t SilverShop\StockAlerts.ConfirmIgnore "If this wasn't you, just ignore this email — nothing will be sent — or you can" %> $UnsubscribeLink
+<%t SilverShop\StockAlerts.ConfirmIgnore "If this wasn't you, just ignore this email — nothing will be sent — or you can" %> <%t SilverShop\StockAlerts.Unsubscribe "unsubscribe" %>: $UnsubscribeLink

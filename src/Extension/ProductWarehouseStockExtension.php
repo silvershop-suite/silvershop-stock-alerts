@@ -53,6 +53,9 @@ class ProductWarehouseStockExtension extends Extension
             $wasStocked = $wasUnlimited || ($oldQuantity !== null && $oldQuantity > 0);
             $nowOut = !$nowUnlimited && $nowQuantity === 0;
 
+            // This runs before silvershop/stock forgets what it read earlier in this request.
+            StockAlertService::forgetStock();
+
             if ($wasOut && $nowStocked) {
                 $buyable = $stock->getBuyable();
                 if (!$buyable) {
@@ -68,16 +71,17 @@ class ProductWarehouseStockExtension extends Extension
                 if (!$buyable) {
                     return;
                 }
-                // Re-arm fired one-shot alerts only once the buyable is truly unavailable across all warehouses
+                // Only does something with auto_rearm on. Re-arm fired one-shot alerts only once the buyable is truly unavailable across all warehouses
                 // (another warehouse may still hold stock, so this write is not a real "out of stock" for it).
                 if ($buyable->hasMethod('hasAvailableStock') && $buyable->hasAvailableStock()) {
                     return;
                 }
                 StockAlertService::create()->rearm($buyable);
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $error) {
             // Detection is best-effort: a stock write must never fail because of the alerts module.
             // The recurring scan job is the backstop for anything missed here.
+            StockAlertService::logError(sprintf('Stock record #%d could not be checked', $owner->ID), $error);
         }
     }
 

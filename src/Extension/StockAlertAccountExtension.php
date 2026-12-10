@@ -48,9 +48,10 @@ class StockAlertAccountExtension extends Extension
     }
 
     /**
-     * The current member's active alerts (awaiting confirmation, armed/watching, or already notified), newest
-     * first — matched by member link or by email so a guest alert made before login still shows. Expired and
-     * unsubscribed rows are left out. Null when nobody is logged in.
+     * The current member's active alerts (awaiting confirmation, armed/watching, or already notified), newest first: the
+     * ones they asked for, or confirmed, while logged in. Not by email address: anybody can change the one in their
+     * account to somebody else's, and would see and stop that person's alerts. Expired, unsubscribed and failed rows are
+     * left out. Null when nobody is logged in.
      *
      * @return DataList|null
      */
@@ -61,17 +62,14 @@ class StockAlertAccountExtension extends Extension
             return null;
         }
 
-        $email = trim(mb_strtolower((string) $member->Email));
-
         return StockAlert::get()
-            ->filter('Status', [
-                StockAlert::STATUS_PENDING,
-                StockAlert::STATUS_VERIFIED,
-                StockAlert::STATUS_NOTIFIED,
-            ])
-            ->filterAny([
+            ->filter([
                 'MemberID' => (int) $member->ID,
-                'Email' => $email,
+                'Status' => [
+                    StockAlert::STATUS_PENDING,
+                    StockAlert::STATUS_VERIFIED,
+                    StockAlert::STATUS_NOTIFIED,
+                ],
             ])
             ->sort('Created', 'DESC');
     }

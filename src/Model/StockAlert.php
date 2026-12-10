@@ -7,9 +7,12 @@ namespace SilverShop\StockAlerts\Model;
 use SilverShop\Model\Buyable;
 use SilverShop\Model\Variation\Variation;
 use SilverShop\ORM\FieldType\ShopCurrency;
+use SilverShop\StockAlerts\Job\ScanStockAlertsJob;
+use SilverShop\StockAlerts\Service\StockAlertService;
 use SilverStripe\Control\Director;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\ORM\DataObject;
+use SilverStripe\ORM\DB;
 use SilverStripe\ORM\FieldType\DBDatetime;
 use SilverStripe\Security\Member;
 use SilverStripe\Security\Permission;
@@ -20,13 +23,16 @@ use SilverStripe\Security\Permission;
  *
  * It mirrors {@link \SilverShop\Newsletter\Model\NewsletterSubscription}'s consent shape (explicit
  * {@link $Consent} + {@link $ConsentAt} + {@link $Source}) and {@link \SilverShop\Reviews\Model\ReviewInvitation}'s
- * tokenised landing idiom: the {@link $Token} backs the one-click double-opt-in confirm and unsubscribe links, so
- * no login is needed. The subject is a manual polymorph ({@link $BuyableClass} + {@link $BuyableID}), resolved
+ * tokenised landing idiom: the {@link $Token} backs the one-click double-opt-in confirm link, so no login is needed.
+ * Only the confirmation email has it: it proves that somebody can read that mailbox. The unsubscribe link, which is
+ * also on the account page, has a key that is made from it. The subject is a manual polymorph ({@link $BuyableClass} + {@link $BuyableID}), resolved
  * exactly like {@link \SilverShop\Stock\Model\ProductWarehouseStock::getBuyable()} (Variation ?: Product).
  *
- * Lifecycle: Pending (guest, awaiting confirm) → Verified (armed) → Notified (one-shot sent). Expired (unconfirmed
- * too long) and Unsubscribed are terminal. v1 is re-subscribe (no auto re-arm); {@link $SubscribedPrice} is captured
- * for the v2 price-drop type.
+ * Lifecycle: Pending (awaiting confirm) → Verified (armed) → Notified (the email was handed to the mail server).
+ * Expired (unconfirmed too long), Unsubscribed and Failed (every try to send it went wrong) are terminal, and one
+ * sign-up is one email: whoever wants another one signs up again. {@link $SubscribedPrice} is what a price drop is
+ * compared with. While it is Verified, {@link $SendAttempts} and {@link $SendAfter} make sure that only one run sends it
+ * ({@link StockAlertService::claim()}).
  *
  * @property string $Email
  * @property string $Type
@@ -38,6 +44,9 @@ use SilverStripe\Security\Permission;
  * @property string $Token
  * @property ?string $ConfirmedAt
  * @property ?string $NotifiedAt
+ * @property int $SendAttempts
+ * @property ?string $SendAfter
+ * @property bool $ConfirmedByMember
  * @property string $BuyableClass
  * @property int $BuyableID
  * @property int $MemberID
@@ -59,6 +68,8 @@ class StockAlert extends DataObject
 
     public const STATUS_UNSUBSCRIBED = 'Unsubscribed';
 
+    public const STATUS_FAILED = 'Failed';
+
     private static string $table_name = 'SilverShop_StockAlert';
 
     private static string $singular_name = 'Stock alert';
@@ -75,7 +86,7 @@ class StockAlert extends DataObject
     private static array $db = [
         'Email' => 'Varchar(254)',
         'Type' => "Enum('BackInStock,PriceDrop','BackInStock')",
-        'Status' => "Enum('Pending,Verified,Notified,Expired,Unsubscribed','Pending')",
+        'Status' => "Enum('Pending,Verified,Notified,Expired,Unsubscribed,Failed','Pending')",
         'Consent' => 'Boolean',
         'ConsentAt' => 'Datetime',
         'Source' => "Enum('pdp,sticky,account,api','pdp')",
@@ -85,6 +96,11 @@ class StockAlert extends DataObject
         'Token' => 'Varchar(64)',
         'ConfirmedAt' => 'Datetime',
         'NotifiedAt' => 'Datetime',
+        // How often sending was tried, and the moment before which nobody may try (again).
+        'SendAttempts' => 'Int',
+        'SendAfter' => 'Datetime',
+        // The link in the email was opened while this member was logged in: the address is really theirs.
+        'ConfirmedByMember' => 'Boolean',
         // Manual polymorph to the subject buyable (Variation or Product), as silvershop/stock does.
         'BuyableClass' => 'Varchar(255)',
         'BuyableID' => 'Int',
@@ -125,6 +141,9 @@ class StockAlert extends DataObject
         'ConfirmedAt' => 'Confirmed at',
         'NotifiedAt' => 'Notified at',
         'SubscribedPrice' => 'Price at subscribe',
+        'SendAttempts' => 'Times tried to send',
+        'SendAfter' => 'Next try after',
+        'ConfirmedByMember' => 'Address confirmed by the member',
     ];
 
     /**
@@ -133,6 +152,24 @@ class StockAlert extends DataObject
      * @var Buyable|DataObject|false|null
      */
     protected $resolvedBuyable = null;
+
+    /**
+     * Whether the confirmation email for this sign-up could not be sent just now. Not stored.
+     */
+    protected bool $confirmationFailed = false;
+
+    /**
+     * The scan sends what the instant jobs missed and tries again what went wrong. Until 1.2.0 it stopped after one
+     * round, so start it (again) on every build.
+     */
+    public function requireDefaultRecords(): void
+    {
+        parent::requireDefaultRecords();
+
+        if (static::class === self::class && $this->startScan()) {
+            DB::alteration_message('Stock alerts: repeating scan planned', 'created');
+        }
+    }
 
     protected function onBeforeWrite(): void
     {
@@ -145,6 +182,37 @@ class StockAlert extends DataObject
             $this->Status = self::STATUS_PENDING;
         }
         $this->Email = trim(mb_strtolower((string) $this->Email));
+
+        // On the list (again), also when somebody sets it in the CMS: a clean start.
+        if ($this->Status === self::STATUS_VERIFIED && $this->isChanged('Status', self::CHANGE_VALUE)) {
+            $this->NotifiedAt = null;
+            $this->SendAttempts = 0;
+            $this->SendAfter = null;
+        }
+    }
+
+    protected function onAfterWrite(): void
+    {
+        parent::onAfterWrite();
+
+        // Somebody is waiting: make sure the scan is there.
+        if ($this->Status === self::STATUS_VERIFIED && $this->isChanged('Status', self::CHANGE_VALUE)) {
+            $this->startScan();
+        }
+    }
+
+    /**
+     * Plan the scan unless it already is. Never in the way of a sign-up or a build.
+     */
+    protected function startScan(): bool
+    {
+        try {
+            return ScanStockAlertsJob::scheduleNext();
+        } catch (\Throwable $error) {
+            StockAlertService::logError('The repeating scan could not be planned', $error);
+
+            return false;
+        }
     }
 
     /**
@@ -195,14 +263,24 @@ class StockAlert extends DataObject
     }
 
     /**
-     * Human title for the subject: the variation's title ("Charcoal · M") when the buyable is a variation, else the
-     * product title.
+     * Human title for the subject: the product, with what was chosen behind it when the buyable is a variation:
+     * "T-shirt (Size:M, Colour:Red)", "Pottery class (Tue 12 Nov 2026, 19:00)". Empty when it no longer exists.
      */
     public function getBuyableTitle(): string
     {
         $buyable = $this->getBuyable();
+        $product = $this->getProduct();
+        $title = $buyable ? trim((string) $buyable->getTitle()) : '';
+        $productTitle = $product ? trim((string) $product->getTitle()) : '';
+        if ($productTitle === '' || $product === $buyable) {
+            return $title;
+        }
+        if ($title === '') {
+            return $productTitle;
+        }
 
-        return $buyable ? (string) $buyable->getTitle() : '';
+        // A shop can have put the product in the name of its variations (updateTitle).
+        return str_contains($title, $productTitle) ? $title : sprintf('%s (%s)', $productTitle, $title);
     }
 
     /**
@@ -283,11 +361,33 @@ class StockAlert extends DataObject
     }
 
     /**
-     * Absolute one-click URL that unsubscribes this alert.
+     * Absolute one-click URL that unsubscribes this alert. The account page shows it too, so it doesn't have the token:
+     * with that, a member could confirm an address without being able to read its email.
      */
     public function UnsubscribeLink(): string
     {
-        return Director::absoluteURL('stock-alert/unsubscribe/' . $this->Token);
+        return Director::absoluteURL('stock-alert/unsubscribe/' . $this->getUnsubscribeKey());
+    }
+
+    /**
+     * The key in {@see UnsubscribeLink()}: the number of the alert and a code made from its token, which can't be
+     * turned back into it.
+     */
+    public function getUnsubscribeKey(): string
+    {
+        return $this->ID . '-' . substr(hash('sha256', 'unsubscribe:' . $this->Token), 0, 32);
+    }
+
+    public function isConfirmationFailed(): bool
+    {
+        return $this->confirmationFailed;
+    }
+
+    public function setConfirmationFailed(bool $failed): static
+    {
+        $this->confirmationFailed = $failed;
+
+        return $this;
     }
 
     /**
@@ -331,6 +431,7 @@ class StockAlert extends DataObject
             self::STATUS_NOTIFIED => _t(self::class . '.StatusNotified', 'Notified'),
             self::STATUS_EXPIRED => _t(self::class . '.StatusExpired', 'Expired'),
             self::STATUS_UNSUBSCRIBED => _t(self::class . '.StatusUnsubscribed', 'Unsubscribed'),
+            self::STATUS_FAILED => _t(self::class . '.StatusFailed', 'Could not be sent'),
             default => (string) $this->Status,
         };
     }
@@ -352,22 +453,34 @@ class StockAlert extends DataObject
     }
 
     /**
-     * Mark the one-shot notification sent.
+     * Mark the one-shot notification sent: only after the mail server took the email.
      */
     public function markNotified(): void
     {
         $this->Status = self::STATUS_NOTIFIED;
         $this->NotifiedAt = DBDatetime::now()->getValue();
+        $this->SendAfter = null;
     }
 
     /**
-     * Re-arm a one-shot alert that already fired: flip it back to Verified and clear the sent stamp, so the next
-     * restock (or price drop) notifies once more. Used by the auto re-arm on an out-of-stock-again cycle.
+     * Put an alert that already fired back on the list, so the next restock (or price drop) notifies once more. Used by
+     * the auto re-arm (off by default) and by `SendStockAlertsTask --resend-since`.
      */
     public function rearm(): void
     {
         $this->Status = self::STATUS_VERIFIED;
         $this->NotifiedAt = null;
+        $this->SendAttempts = 0;
+        $this->SendAfter = null;
+    }
+
+    /**
+     * Every try to send it went wrong.
+     */
+    public function markFailed(): void
+    {
+        $this->Status = self::STATUS_FAILED;
+        $this->SendAfter = null;
     }
 
     public function markUnsubscribed(): void

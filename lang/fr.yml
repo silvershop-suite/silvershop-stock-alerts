@@ -11,6 +11,9 @@ fr:
     db_SubscribedPrice: "Prix lors de l'inscription"
     db_ConfirmedAt: 'Confirmé le'
     db_NotifiedAt: 'Notifié le'
+    db_SendAttempts: "Nombre d'essais d'envoi"
+    db_SendAfter: 'Prochain essai après'
+    db_ConfirmedByMember: 'Adresse confirmée par le membre'
     has_one_Member: 'Membre'
     UnknownProduct: '(produit supprimé)'
     TypeBackInStock: 'Alerte de réapprovisionnement'
@@ -21,6 +24,7 @@ fr:
     StatusNotified: 'Notifié'
     StatusExpired: 'Expiré'
     StatusUnsubscribed: 'Désabonné'
+    StatusFailed: 'Non envoyée'
   SilverShop\StockAlerts\Admin\StockAlertsAdmin:
     MENUTITLE: 'Alertes de stock'
   SilverShop\StockAlerts\Control\StockAlertController:
@@ -35,6 +39,8 @@ fr:
     ConfirmedPriceDrop: "Vous suivez ce prix — nous vous préviendrons s'il baisse."
     DoneTitlePriceDrop: 'Vous suivez ce prix'
     Throttled: "Vous avez effectué de nombreuses demandes — veuillez patienter un instant avant de réessayer."
+    ConfirmationNotSent: "L'e-mail de confirmation n'a pas pu être envoyé. Veuillez réessayer plus tard."
+    ThisProduct: 'ce produit'
   SilverShop\StockAlerts\Service\StockAlertService:
     ConfirmSubject: 'Confirmez votre alerte de stock pour {product}'
     ConfirmSubjectPriceDrop: 'Confirmez votre alerte de baisse de prix pour {product}'
@@ -58,6 +64,7 @@ fr:
     ConfirmFallback: "Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :"
     ConfirmIgnore: "Ce n'était pas vous ? Ignorez simplement cet e-mail — rien ne sera envoyé — ou vous pouvez vous"
     Unsubscribe: 'désabonner'
+    UnsubscribeLabel: 'Se désabonner'
     BackTitle: 'De nouveau en stock'
     BackHeading: "Bonne nouvelle — c'est de retour !"
     BackBody: '<strong>{product}</strong> est de nouveau en stock. Faites vite, les stocks peuvent partir rapidement.'
@@ -78,5 +85,16 @@ fr:
     PageBackToProduct: 'Retour au produit'
     PageUnsubscribed: 'Vous êtes désabonné'
     PageUnsubscribedMsg: 'Vous ne recevrez plus cette alerte de stock.'
+    PageNotified: "L'e-mail a été envoyé"
+    PageNotifiedMsg: "L'e-mail concernant <strong>{product}</strong> a été envoyé le {date}. Une inscription donne droit à un seul e-mail."
+    PageExpired: 'Cette inscription a expiré'
+    PageExpiredMsg: "L'inscription pour <strong>{product}</strong> n'a pas été confirmée à temps. Aucun e-mail ne sera donc envoyé."
+    PageFailed: "L'e-mail n'a pas pu être envoyé"
+    PageFailedMsg: "Nous avons essayé plusieurs fois d'envoyer un e-mail concernant <strong>{product}</strong>, sans succès."
+    PageGone: "Ce produit n'est plus dans la boutique"
+    PageGoneMsg: "Un e-mail ne sera envoyé que s'il revient."
+    PageAvailable: '<strong>{product}</strong> peut être commandé dès maintenant.'
+    PageSignUpAgain: "S'inscrire à nouveau"
+    PageError: "Cela n'a pas fonctionné"
     PageInvalid: "Ce lien n'est pas valide"
     PageInvalidMsg: 'Ce lien de confirmation ou de désabonnement a expiré ou est incorrect.'

@@ -43,6 +43,7 @@ class StockAlertServiceTest extends SapphireTest
         $member = Member::create();
         $member->Email = 'member@example.com';
         $member->write();
+        $this->confirmedBefore($member);
 
         $alert = StockAlertService::create()->subscribe($this->buyable(), 'member@example.com', ['Member' => $member]);
 
@@ -73,6 +74,7 @@ class StockAlertServiceTest extends SapphireTest
         $member = Member::create();
         $member->Email = 'pdmember@example.com';
         $member->write();
+        $this->confirmedBefore($member);
 
         $alert = StockAlertService::create()->subscribe($this->buyable(), 'pdmember@example.com', [
             'Member' => $member,
@@ -175,6 +177,18 @@ class StockAlertServiceTest extends SapphireTest
         $expired = $service->pruneExpired();
         $this->assertSame(1, $expired);
         $this->assertSame(StockAlert::STATUS_EXPIRED, StockAlert::get()->byID($alert->ID)->Status);
+    }
+
+    /**
+     * The member has opened the link in an earlier confirmation email while logged in.
+     */
+    private function confirmedBefore(Member $member): void
+    {
+        $alert = StockAlert::create();
+        $alert->Email = $member->Email;
+        $alert->MemberID = $member->ID;
+        $alert->ConfirmedByMember = true;
+        $alert->write();
     }
 
     private function buyable(string $title = 'Test buyable'): StockAlertTestBuyable

@@ -13,7 +13,8 @@ use Symbiote\QueuedJobs\Services\QueuedJobService;
 /**
  * Instant back-in-stock dispatch for one buyable, enqueued by {@link \SilverShop\StockAlerts\Extension\ProductWarehouseStockExtension}
  * the moment a restock flips availability false→true. Loads the Verified waiters and sends their one-shot emails via
- * {@link StockAlertService::notifyBackInStock()} (which claims each row atomically, so a retry never double-sends).
+ * {@link StockAlertService::notifyBackInStock()} (which claims each row, so a retry never double-sends). An email that
+ * could not be sent doesn't break the job: the recurring scan tries it again.
  * Retryable + visible in QueuedJobAdmin — the reason symbiote/silverstripe-queuedjobs is a hard requirement.
  *
  * Mirrors silvershop-suite/newsletter's NewsletterSyncJob. The recurring {@link ScanStockAlertsJob} is the backstop and
@@ -60,14 +61,16 @@ class NotifyBackInStockJob extends AbstractQueuedJob
             return;
         }
 
-        $sent = StockAlertService::create()->notifyBackInStock($buyable);
+        $service = StockAlertService::create();
+        $sent = $service->notifyBackInStock($buyable);
 
         $this->addMessage(sprintf(
-            'Sent %d back-in-stock email(s) for %s #%d',
+            'Sent %d back-in-stock email(s) for %s #%d, %d failed',
             $sent,
             (string) $this->BuyableClass,
-            (int) $this->BuyableID
-        ));
+            (int) $this->BuyableID,
+            $service->getFailedCount()
+        ), $service->getFailedCount() ? 'WARNING' : 'INFO');
         $this->isComplete = true;
     }
 

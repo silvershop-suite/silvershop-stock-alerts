@@ -13,8 +13,8 @@ use Symbiote\QueuedJobs\Services\QueuedJobService;
 /**
  * Instant price-drop dispatch for one buyable, enqueued by {@link \SilverShop\StockAlerts\Extension\ProductPriceAlertExtension}
  * the moment a published price drops below what a waiter subscribed at. Loads the Verified price-drop waiters and
- * sends their one-shot emails via {@link StockAlertService::notifyPriceDrop()} (which claims each row atomically,
- * so a retry never double-sends, and sweeps a product's variations for a base-price cascade).
+ * sends their one-shot emails via {@link StockAlertService::notifyPriceDrop()} (which claims each row, so a retry never
+ * double-sends, and sweeps a product's variations for a base-price cascade).
  *
  * Mirrors {@link NotifyBackInStockJob}. The recurring {@link ScanStockAlertsJob} is the backstop and
  * {@link \SilverShop\StockAlerts\Task\SendStockAlertsTask} the CLI runner over the same service.
@@ -57,14 +57,16 @@ class NotifyPriceDropJob extends AbstractQueuedJob
             return;
         }
 
-        $sent = StockAlertService::create()->notifyPriceDrop($buyable);
+        $service = StockAlertService::create();
+        $sent = $service->notifyPriceDrop($buyable);
 
         $this->addMessage(sprintf(
-            'Sent %d price-drop email(s) for %s #%d',
+            'Sent %d price-drop email(s) for %s #%d, %d failed',
             $sent,
             (string) $this->BuyableClass,
-            (int) $this->BuyableID
-        ));
+            (int) $this->BuyableID,
+            $service->getFailedCount()
+        ), $service->getFailedCount() ? 'WARNING' : 'INFO');
         $this->isComplete = true;
     }
 

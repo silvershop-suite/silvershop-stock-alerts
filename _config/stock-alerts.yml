@@ -37,11 +37,13 @@ SilverShop\StockAlerts\Service\StockAlertService:
   price_drop_min_absolute: 0
   price_drop_min_percent: 0
   # Auto re-arm a fired one-shot alert when the buyable goes out of stock again (so the next restock notifies
-  # the same subscribers once more, instead of requiring them to re-subscribe).
-  auto_rearm: true
+  # the same subscribers once more, instead of requiring them to re-subscribe). Off: one sign-up is one email, as the
+  # form and the emails say. Change those texts when turning it on.
+  auto_rearm: false
   # Guests must confirm via a double-opt-in email before the alert is armed (GDPR-friendly).
   double_opt_in: true
-  # Logged-in members (identity established) are auto-confirmed instead of being emailed a confirm link.
+  # Logged-in members don't get a confirm link for an address they have confirmed before while logged in. Any other
+  # address is confirmed first, also the one in their account: nobody has checked that one.
   member_auto_confirm: true
   # Unconfirmed Pending alerts older than this are expired/pruned by the scan job (mirrors Woo's
   # "delete unverified after N days").
@@ -52,6 +54,10 @@ SilverShop\StockAlerts\Service\StockAlertService:
   # Throttle a hot restock: cap how many alerts a single run sends, in batches.
   max_per_run: 100
   batch_size: 50
+  # An email that can't be sent is tried again: this often in total, the first time after this many minutes, and then
+  # three times as long after each try (15 min, 45 min, 2 1/4 hours, 6 3/4 hours). After that the alert is "Failed".
+  max_send_attempts: 5
+  send_retry_mins: 15
   # Sender address for the alert emails (falls back to store-profile / SiteConfig / admin email when empty).
   from_email: ''
 

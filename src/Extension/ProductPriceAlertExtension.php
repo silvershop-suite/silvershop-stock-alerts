@@ -34,6 +34,25 @@ class ProductPriceAlertExtension extends Extension
     private const EPSILON = 0.00001;
 
     /**
+     * Read the old price while it is still there. The record that framework passes to both hooks only has the fields of
+     * SiteTree: the price of a product is read from the live table when it is asked for, so after publishing that would
+     * be the new one.
+     *
+     * @param DataObject|null $original
+     */
+    public function onBeforePublish($original = null): void
+    {
+        if (!$original instanceof DataObject || !$original->hasMethod('sellingPrice')) {
+            return;
+        }
+        try {
+            StockAlertService::withRequest(static fn (): float => (float) $original->sellingPrice());
+        } catch (\Throwable $error) {
+            $this->logError($error);
+        }
+    }
+
+    /**
      * Publish-based detection for Versioned buyables (Product via SiteTree, Variation via its Versioned extension).
      * Framework passes the previously-published record, or null on a first publish.
      *
@@ -51,14 +70,17 @@ class ProductPriceAlertExtension extends Extension
                 return;
             }
 
-            $old = (float) $original->sellingPrice();
-            $new = (float) $owner->sellingPrice();
+            // An import publishes from the command line, where a price needs a request.
+            [$old, $new] = StockAlertService::withRequest(
+                static fn (): array => [(float) $original->sellingPrice(), (float) $owner->sellingPrice()]
+            );
             if ($new < $old - self::EPSILON) {
                 StockAlertService::create()->enqueuePriceDrop($owner);
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $error) {
             // Detection is best-effort: a publish must never fail because of the alerts module. The recurring
             // scan job is the backstop for anything missed here.
+            $this->logError($error);
         }
     }
 
@@ -86,8 +108,18 @@ class ProductPriceAlertExtension extends Extension
                     return;
                 }
             }
-        } catch (\Throwable) {
+        } catch (\Throwable $error) {
             // Best-effort; the scan job is the backstop.
+            $this->logError($error);
         }
+    }
+
+    private function logError(\Throwable $error): void
+    {
+        $owner = $this->getOwner();
+        StockAlertService::logError(
+            sprintf('The price of %s #%d could not be checked', $owner->ClassName, $owner->ID),
+            $error
+        );
     }
 }

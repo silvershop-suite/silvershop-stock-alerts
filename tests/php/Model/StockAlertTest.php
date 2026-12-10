@@ -93,7 +93,10 @@ class StockAlertTest extends SapphireTest
         $alert->write();
 
         $this->assertStringContainsString('stock-alert/confirm/' . $alert->Token, $alert->ConfirmLink());
-        $this->assertStringContainsString('stock-alert/unsubscribe/' . $alert->Token, $alert->UnsubscribeLink());
+        $this->assertStringContainsString(
+            'stock-alert/unsubscribe/' . $alert->getUnsubscribeKey(),
+            $alert->UnsubscribeLink()
+        );
     }
 
     public function testMaskEmailHelper(): void

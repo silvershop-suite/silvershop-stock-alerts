@@ -11,6 +11,9 @@ en:
     db_SubscribedPrice: 'Price at subscribe'
     db_ConfirmedAt: 'Confirmed at'
     db_NotifiedAt: 'Notified at'
+    db_SendAttempts: 'Times tried to send'
+    db_SendAfter: 'Next try after'
+    db_ConfirmedByMember: 'Address confirmed by the member'
     has_one_Member: 'Member'
     UnknownProduct: '(removed product)'
     TypeBackInStock: 'Back-in-stock alert'
@@ -21,6 +24,7 @@ en:
     StatusNotified: 'Notified'
     StatusExpired: 'Expired'
     StatusUnsubscribed: 'Unsubscribed'
+    StatusFailed: 'Could not be sent'
   SilverShop\StockAlerts\Admin\StockAlertsAdmin:
     MENUTITLE: 'Stock alerts'
   SilverShop\StockAlerts\Control\StockAlertController:
@@ -35,6 +39,8 @@ en:
     ConfirmedPriceDrop: "You're watching this price — we'll email you if it drops."
     DoneTitlePriceDrop: "You're watching this price"
     Throttled: "You've made a lot of requests — please wait a little while before trying again."
+    ConfirmationNotSent: "We couldn't send the confirmation email. Please try again later."
+    ThisProduct: 'this product'
   SilverShop\StockAlerts\Service\StockAlertService:
     ConfirmSubject: 'Confirm your back-in-stock alert for {product}'
     ConfirmSubjectPriceDrop: 'Confirm your price-drop alert for {product}'
@@ -58,6 +64,7 @@ en:
     ConfirmFallback: "If the button doesn't work, copy this link into your browser:"
     ConfirmIgnore: "If this wasn't you, just ignore this email — nothing will be sent — or you can"
     Unsubscribe: 'unsubscribe'
+    UnsubscribeLabel: 'Unsubscribe'
     BackTitle: 'Back in stock'
     BackHeading: "Good news — it's back!"
     BackBody: '<strong>{product}</strong> is back in stock. Stock can go quickly, so grab it while it lasts.'
@@ -78,5 +85,16 @@ en:
     PageBackToProduct: 'Back to the product'
     PageUnsubscribed: "You've been unsubscribed"
     PageUnsubscribedMsg: "You won't receive this stock alert anymore."
+    PageNotified: 'The email has been sent'
+    PageNotifiedMsg: 'We sent the email about <strong>{product}</strong> on {date}. One sign-up is one email.'
+    PageExpired: 'This sign-up has expired'
+    PageExpiredMsg: "The sign-up for <strong>{product}</strong> wasn't confirmed in time, so no email will be sent."
+    PageFailed: "The email couldn't be sent"
+    PageFailedMsg: "We tried to send an email about <strong>{product}</strong> several times, but it didn't work."
+    PageGone: "This product isn't in the shop any more"
+    PageGoneMsg: "We'll only send an email if it comes back."
+    PageAvailable: '<strong>{product}</strong> can be ordered now.'
+    PageSignUpAgain: 'Sign up again'
+    PageError: "That didn't work"
     PageInvalid: 'This link is not valid'
     PageInvalidMsg: 'This confirmation or unsubscribe link has expired or is incorrect.'

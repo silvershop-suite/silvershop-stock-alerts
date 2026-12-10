@@ -6,4 +6,5 @@ $ShopName
 
 <%t SilverShop\StockAlerts.BackButton "View the product" %>: $BuyableLink
 
-<%t SilverShop\StockAlerts.BackUnsub "You received this because you asked to be notified. No further emails will be sent for this alert." %> $UnsubscribeLink
+<%t SilverShop\StockAlerts.BackUnsub "You received this because you asked to be notified. No further emails will be sent for this alert." %>
+<%t SilverShop\StockAlerts.UnsubscribeLabel "Unsubscribe" %>: $UnsubscribeLink
